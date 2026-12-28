@@ -76,6 +76,7 @@ fun CameraScreen() {
     var cameraReady by remember { mutableStateOf(false) }
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isCapturing by remember { mutableStateOf(false) }
+    var showGallery by remember { mutableStateOf(false) }
     val locationForPhoto = currentLocation?.takeIf {
         val ageMs = System.currentTimeMillis() - it.time
         ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
@@ -92,6 +93,8 @@ fun CameraScreen() {
         if (locationGranted) geoEnabled = true
         else Toast.makeText(context, "Location permission was not granted", Toast.LENGTH_SHORT).show()
     }
+
+    if (showGallery) { GalleryScreen(onBack = { showGallery = false }); return }
 
     LaunchedEffect(flashMode, imageCapture) { imageCapture?.flashMode = flashMode }
 
@@ -201,9 +204,7 @@ fun CameraScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        SideControl("▣", "GALLERY", Modifier.weight(1f)) {
-                            Toast.makeText(context, "Gallery is planned for the next milestone", Toast.LENGTH_SHORT).show()
-                        }
+                        SideControl("▣", "GALLERY", Modifier.weight(1f)) { showGallery = true }
                         Surface(
                             onClick = {
                                 val capture = imageCapture
