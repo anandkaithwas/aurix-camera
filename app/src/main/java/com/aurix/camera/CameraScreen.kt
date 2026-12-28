@@ -94,7 +94,9 @@ fun CameraScreen() {
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var recording by remember { mutableStateOf<Recording?>(null) }
     var isRecording by remember { mutableStateOf(false) }
-    var videoMode by remember { mutableStateOf(false) }
+    var cameraMode by remember { mutableStateOf("PHOTO") }
+    val videoMode = cameraMode == "VIDEO"
+    val proMode = cameraMode == "PRO"
     var cameraReady by remember { mutableStateOf(false) }
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isCapturing by remember { mutableStateOf(false) }
@@ -109,6 +111,7 @@ fun CameraScreen() {
     var exposureMin by remember { mutableStateOf(0) }
     var exposureMax by remember { mutableStateOf(0) }
     var exposureIndex by remember { mutableStateOf(0f) }
+    var exposureStep by remember { mutableStateOf(1f) }
     val locationForPhoto = currentLocation?.takeIf {
         val ageMs = System.currentTimeMillis() - it.time
         ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
@@ -241,6 +244,7 @@ fun CameraScreen() {
                         exposureMin = exposureRange.lower
                         exposureMax = exposureRange.upper
                         exposureIndex = boundCamera.cameraInfo.exposureState.exposureCompensationIndex.toFloat()
+                        exposureStep = boundCamera.cameraInfo.exposureState.exposureCompensationStep.toFloat().coerceAtLeast(0.1f)
                         cameraReady = true
                     },
                     onCameraUnavailable = { cameraReady = false; activeCamera = null; videoCapture = null }
@@ -338,40 +342,75 @@ fun CameraScreen() {
                             Text(String.format(java.util.Locale.US, "%.1fx", zoomRatio), color = Color.White, fontSize = 11.sp)
                         }
                     }
-                    if (cameraReady && exposureMax > exposureMin) {
+                    if (cameraReady && exposureMax > exposureMin && proMode) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("EV", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("EV", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Slider(value = exposureIndex, onValueChange = { value ->
                                 exposureIndex = value
                                 activeCamera?.cameraControl?.setExposureCompensationIndex(value.toInt())
                             }, valueRange = exposureMin.toFloat()..exposureMax.toFloat(),
                                 modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
-                            Text(String.format(java.util.Locale.US, "%+.1f", exposureIndex),
-                                color = Color.White, fontSize = 11.sp)
+                            Text(String.format(java.util.Locale.US, "%+.1f", exposureIndex * exposureStep),
+                                color = Amber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Surface(onClick = { videoMode = !videoMode }, color = Panel, shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
-                            Text(if (videoMode) "VIDEO MODE" else "PHOTO MODE",
-                                color = if (videoMode) Amber else Color.White, fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                    if (proMode) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            color = Color(0xD910141B),
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, Amber.copy(alpha = 0.35f))
+                        ) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("PRO CONTROLS", color = Amber, fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp)
+                                    Text("CAMERAX", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    ProReadout("ZOOM", String.format(java.util.Locale.US, "%.1fx", zoomRatio))
+                                    ProReadout("EXPOSURE", String.format(java.util.Locale.US, "%+.1f EV", exposureIndex * exposureStep))
+                                    ProReadout("FOCUS", "TAP TO SET")
+                                }
+                                Text("Tap anywhere on the viewfinder to focus. ISO, shutter speed and white balance remain automatic in this CameraX build.",
+                                    color = Muted, fontSize = 10.sp, lineHeight = 14.sp,
+                                    modifier = Modifier.padding(top = 9.dp))
+                            }
                         }
-                        Text(if (videoMode) "VIDEO" else "PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        listOf("PHOTO", "VIDEO", "PRO").forEach { mode ->
+                            val selectedMode = cameraMode == mode
+                            Surface(
+                                onClick = { if (!isRecording) cameraMode = mode },
+                                enabled = !isRecording,
+                                modifier = Modifier.weight(1f),
+                                color = if (selectedMode) Amber else Panel,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, if (selectedMode) Amber else Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Text(mode, modifier = Modifier.padding(vertical = 11.dp),
+                                    color = if (selectedMode) Ink else Color.White,
+                                    fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.2.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        }
                         Surface(onClick = { showGrid = !showGrid }, color = if (showGrid) Color(0xFF23433D) else Panel,
                             shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
-                            Text(if (showGrid) "GRID ON" else "GRID OFF", color = if (showGrid) Mint else Color.White,
-                                fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                            Text(if (showGrid) "GRID ON" else "GRID",
+                                color = if (showGrid) Mint else Color.White, fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp))
                         }
-                        Surface(onClick = { timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 } },
-                            color = if (timerSeconds > 0) Color(0xFF23433D) else Panel,
-                            shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
-                            Text(if (timerSeconds == 0) "TIMER OFF" else "TIMER ${timerSeconds}s",
-                                color = if (timerSeconds > 0) Mint else Color.White, fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                        if (cameraMode == "PHOTO") {
+                            Surface(onClick = { timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 } },
+                                color = if (timerSeconds > 0) Color(0xFF23433D) else Panel,
+                                shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
+                                Text(if (timerSeconds == 0) "TIMER" else "${timerSeconds}s",
+                                    color = if (timerSeconds > 0) Mint else Color.White, fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp))
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -387,7 +426,7 @@ fun CameraScreen() {
                                     if (isRecording) recording?.stop()
                                     else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginVideoRecording(true)
                                     else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else if (timerSeconds > 0) {
+                                } else if (cameraMode == "PHOTO" && timerSeconds > 0) {
                                     if (isCapturing || countdown != null) return@Surface
                                     scope.launch {
                                         for (remaining in timerSeconds downTo 1) {
@@ -399,7 +438,7 @@ fun CameraScreen() {
                                     }
                                 } else performCapture()
                             },
-                            enabled = cameraReady && (videoMode || (!isCapturing && countdown == null)),
+                            enabled = cameraReady && (if (videoMode) true else (!isCapturing && countdown == null)),
                             shape = CircleShape,
                             color = Color.Transparent
                         ) {
@@ -411,7 +450,8 @@ fun CameraScreen() {
                                 Text(if (videoMode) if (isRecording) "■" else "●" else countdown?.toString() ?: if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
                             }
                         }
-                        SideControl("↻", "FLIP", Modifier.weight(1f)) {
+                        SideControl("↻", if (isRecording) "LOCKED" else "FLIP", Modifier.weight(1f)) {
+                            if (isRecording) return@SideControl
                             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
                                 CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
                             cameraReady = false
@@ -432,6 +472,15 @@ fun CameraScreen() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProReadout(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Text(value, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 3.dp))
     }
 }
 
