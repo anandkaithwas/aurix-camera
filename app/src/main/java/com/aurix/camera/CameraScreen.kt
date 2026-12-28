@@ -90,6 +90,11 @@ fun CameraScreen() {
     var zoomRatio by remember { mutableStateOf(1f) }
     var maxZoomRatio by remember { mutableStateOf(1f) }
     var showGrid by remember { mutableStateOf(false) }
+    var timerSeconds by remember { mutableStateOf(0) }
+    var countdown by remember { mutableStateOf<Int?>(null) }
+    var exposureMin by remember { mutableStateOf(0) }
+    var exposureMax by remember { mutableStateOf(0) }
+    var exposureIndex by remember { mutableStateOf(0f) }
     val locationForPhoto = currentLocation?.takeIf {
         val ageMs = System.currentTimeMillis() - it.time
         ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
@@ -133,6 +138,42 @@ fun CameraScreen() {
         } else onDispose { }
     }
 
+    fun performCapture() {
+        val capture = imageCapture ?: return
+        if (isCapturing) return
+        val captureLocation = if (geoEnabled) currentLocation?.takeIf {
+            val ageMs = System.currentTimeMillis() - it.time
+            ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
+        } else null
+        isCapturing = true
+        val temp = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
+        val options = ImageCapture.OutputFileOptions.Builder(temp).build()
+        capture.takePicture(options, ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                    scope.launch {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) { PhotoSaver.publishJpeg(context, temp, captureLocation) }
+                        }
+                        temp.delete()
+                        isCapturing = false
+                        Toast.makeText(context,
+                            if (result.isSuccess && geoEnabled && captureLocation != null) "Saved with GPS geotag"
+                            else if (result.isSuccess && geoEnabled) "Saved without GPS — waiting for an accurate fix"
+                            else if (result.isSuccess) "Photo saved to gallery"
+                            else "Could not save photo: " + result.exceptionOrNull()?.message,
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+                override fun onError(exception: ImageCaptureException) {
+                    isCapturing = false
+                    temp.delete()
+                    Toast.makeText(context, "Capture failed: " + exception.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (cameraGranted) {
             key(lensFacing) {
@@ -143,6 +184,10 @@ fun CameraScreen() {
                         activeCamera = boundCamera
                         maxZoomRatio = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
                         zoomRatio = 1f
+                        val exposureRange = boundCamera.cameraInfo.exposureState.exposureCompensationRange
+                        exposureMin = exposureRange.lower
+                        exposureMax = exposureRange.upper
+                        exposureIndex = boundCamera.cameraInfo.exposureState.exposureCompensationIndex.toFloat()
                         cameraReady = true
                     },
                     onCameraUnavailable = { cameraReady = false; activeCamera = null }
@@ -240,6 +285,18 @@ fun CameraScreen() {
                             Text(String.format(java.util.Locale.US, "%.1fx", zoomRatio), color = Color.White, fontSize = 11.sp)
                         }
                     }
+                    if (cameraReady && exposureMax > exposureMin) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("EV", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Slider(value = exposureIndex, onValueChange = { value ->
+                                exposureIndex = value
+                                activeCamera?.cameraControl?.setExposureCompensationIndex(value.toInt())
+                            }, valueRange = exposureMin.toFloat()..exposureMax.toFloat(),
+                                modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                            Text(String.format(java.util.Locale.US, "%+.1f", exposureIndex),
+                                color = Color.White, fontSize = 11.sp)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
@@ -249,6 +306,13 @@ fun CameraScreen() {
                             Text(if (showGrid) "GRID ON" else "GRID OFF", color = if (showGrid) Mint else Color.White,
                                 fontSize = 9.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                        }
+                        Surface(onClick = { timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 } },
+                            color = if (timerSeconds > 0) Color(0xFF23433D) else Panel,
+                            shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
+                            Text(if (timerSeconds == 0) "TIMER OFF" else "TIMER ${timerSeconds}s",
+                                color = if (timerSeconds > 0) Mint else Color.White, fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -260,45 +324,19 @@ fun CameraScreen() {
                         SideControl("▣", "GALLERY", Modifier.weight(1f)) { showGallery = true }
                         Surface(
                             onClick = {
-                                val capture = imageCapture
-                                if (capture == null || isCapturing) return@Surface
-                                val captureLocation = if (geoEnabled) currentLocation?.takeIf {
-                                    val ageMs = System.currentTimeMillis() - it.time
-                                    ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
-                                } else null
-                                isCapturing = true
-                                val temp = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
-                                val options = ImageCapture.OutputFileOptions.Builder(temp).build()
-                                capture.takePicture(options, ContextCompat.getMainExecutor(context),
-                                    object : ImageCapture.OnImageSavedCallback {
-                                        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                            scope.launch {
-                                                val result = runCatching {
-                                                    withContext(Dispatchers.IO) {
-                                                        PhotoSaver.publishJpeg(context, temp, captureLocation)
-                                                    }
-                                                }
-                                                temp.delete()
-                                                isCapturing = false
-                                                Toast.makeText(
-                                                    context,
-                                                    if (result.isSuccess && geoEnabled && captureLocation != null) "Saved with GPS geotag"
-                                                    else if (result.isSuccess && geoEnabled) "Saved without GPS — waiting for an accurate fix"
-                                                    else if (result.isSuccess) "Photo saved to gallery"
-                                                    else "Could not save photo: " + result.exceptionOrNull()?.message,
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
+                                if (timerSeconds > 0) {
+                                    if (isCapturing || countdown != null) return@Surface
+                                    scope.launch {
+                                        for (remaining in timerSeconds downTo 1) {
+                                            countdown = remaining
+                                            kotlinx.coroutines.delay(1000)
                                         }
-                                        override fun onError(exception: ImageCaptureException) {
-                                            isCapturing = false
-                                            temp.delete()
-                                            Toast.makeText(context, "Capture failed: " + exception.message, Toast.LENGTH_LONG).show()
-                                        }
+                                        countdown = null
+                                        performCapture()
                                     }
-                                )
+                                } else performCapture()
                             },
-                            enabled = cameraReady && !isCapturing,
+                            enabled = cameraReady && !isCapturing && countdown == null,
                             shape = CircleShape,
                             color = Color.Transparent
                         ) {
@@ -307,7 +345,7 @@ fun CameraScreen() {
                                     .background(Ink, CircleShape).padding(5.dp).background(Amber, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
+                                Text(countdown?.toString() ?: if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
                             }
                         }
                         SideControl("↻", "FLIP", Modifier.weight(1f)) {
