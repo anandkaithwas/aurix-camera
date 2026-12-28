@@ -1,0 +1,388 @@
+package com.aurix.camera
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Looper
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private val Ink = Color(0xFF080A0E)
+private val Panel = Color(0xE612161D)
+private val Amber = Color(0xFFFFC36B)
+private val Muted = Color(0xFF9BA3AE)
+private val Mint = Color(0xFF8BD5C5)
+
+@Composable
+fun CameraScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cameraGranted by remember { mutableStateOf(hasCameraPermission(context)) }
+    var locationGranted by remember { mutableStateOf(hasLocationPermission(context)) }
+    var geoEnabled by remember { mutableStateOf(false) }
+    var currentLocation by remember { mutableStateOf<Location?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var cameraReady by remember { mutableStateOf(false) }
+    var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
+    var isCapturing by remember { mutableStateOf(false) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { cameraGranted = it }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        locationGranted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locationGranted) geoEnabled = true
+        else Toast.makeText(context, "Location permission was not granted", Toast.LENGTH_SHORT).show()
+    }
+
+    LaunchedEffect(flashMode, imageCapture) { imageCapture?.flashMode = flashMode }
+
+    DisposableEffect(geoEnabled, locationGranted) {
+        if (geoEnabled && locationGranted) {
+            val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val listener = LocationListener { currentLocation = it }
+            try {
+                val providers = manager.getProviders(true).filter {
+                    it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER
+                }
+                providers.forEach { provider ->
+                    manager.getLastKnownLocation(provider)?.let { last ->
+                        if (currentLocation == null || last.time > (currentLocation?.time ?: 0L)) currentLocation = last
+                    }
+                    manager.requestLocationUpdates(provider, 1500L, 0f, listener, Looper.getMainLooper())
+                }
+            } catch (_: SecurityException) {
+                locationGranted = false
+                geoEnabled = false
+            }
+            onDispose { manager.removeUpdates(listener) }
+        } else onDispose { }
+    }
+
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        if (cameraGranted) {
+            CameraPreview(
+                onCaptureReady = { imageCapture = it; cameraReady = true },
+                onCameraUnavailable = { cameraReady = false }
+            )
+        } else PermissionBackdrop()
+
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color(0xB8080A0E),
+                        0.18f to Color.Transparent,
+                        0.58f to Color.Transparent,
+                        1f to Color(0xF2080A0E)
+                    )
+                )
+            )
+        )
+
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            TopBar(
+                geoEnabled = geoEnabled,
+                locationReady = currentLocation != null,
+                flashMode = flashMode,
+                onGeoClick = {
+                    if (geoEnabled) geoEnabled = false
+                    else if (locationGranted) geoEnabled = true
+                    else locationPermissionLauncher.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    )
+                },
+                onFlashClick = {
+                    flashMode = when (flashMode) {
+                        ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
+                        else -> ImageCapture.FLASH_MODE_AUTO
+                    }
+                }
+            )
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!cameraGranted) {
+                    Surface(
+                        onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = Amber
+                    ) {
+                        Text(
+                            "Enable camera",
+                            color = Color(0xFF201407),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                        )
+                    }
+                } else {
+                    if (geoEnabled) {
+                        Surface(color = Panel, shape = RoundedCornerShape(50), modifier = Modifier.padding(bottom = 14.dp)) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(7.dp).background(if (currentLocation != null) Mint else Amber, CircleShape))
+                                Spacer(Modifier.size(8.dp))
+                                Text(
+                                    if (currentLocation != null) "GPS LOCATION READY" else "WAITING FOR GPS FIX",
+                                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp
+                                )
+                            }
+                        }
+                    }
+                    Text("PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        SideControl("▣", "GALLERY", Modifier.weight(1f)) {
+                            Toast.makeText(context, "Gallery is planned for the next milestone", Toast.LENGTH_SHORT).show()
+                        }
+                        Surface(
+                            onClick = {
+                                val capture = imageCapture
+                                if (capture == null || isCapturing) return@Surface
+                                isCapturing = true
+                                val temp = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
+                                val options = ImageCapture.OutputFileOptions.Builder(temp).build()
+                                capture.takePicture(options, ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageSavedCallback {
+                                        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                            scope.launch {
+                                                val result = runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        PhotoSaver.publishJpeg(context, temp, if (geoEnabled) currentLocation else null)
+                                                    }
+                                                }
+                                                temp.delete()
+                                                isCapturing = false
+                                                Toast.makeText(
+                                                    context,
+                                                    if (result.isSuccess && geoEnabled && currentLocation != null) "Saved with GPS location"
+                                                    else if (result.isSuccess) "Photo saved to gallery"
+                                                    else "Could not save photo: " + result.exceptionOrNull()?.message,
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                        override fun onError(exception: ImageCaptureException) {
+                                            isCapturing = false
+                                            temp.delete()
+                                            Toast.makeText(context, "Capture failed: " + exception.message, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
+                            },
+                            enabled = cameraReady && !isCapturing,
+                            shape = CircleShape,
+                            color = Color.Transparent
+                        ) {
+                            Box(
+                                Modifier.size(82.dp).background(Amber, CircleShape).padding(6.dp)
+                                    .background(Ink, CircleShape).padding(5.dp).background(Amber, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
+                            }
+                        }
+                        SideControl("⌖", "LOCATION", Modifier.weight(1f)) {
+                            if (geoEnabled) geoEnabled = false
+                            else if (locationGranted) geoEnabled = true
+                            else locationPermissionLauncher.launch(
+                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("AURIX", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("  /  CAMERA", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                        Text("     •     OFFLINE BY DESIGN", color = Muted.copy(alpha = 0.75f), fontSize = 9.sp, letterSpacing = 0.8.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(
+    geoEnabled: Boolean,
+    locationReady: Boolean,
+    flashMode: Int,
+    onGeoClick: () -> Unit,
+    onFlashClick: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp).background(Amber, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                Text("A", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Black)
+            }
+            Spacer(Modifier.size(10.dp))
+            Column {
+                Text("AURIX", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, letterSpacing = 2.2.sp)
+                Text("CAMERA", color = Muted, fontSize = 9.sp, letterSpacing = 2.8.sp)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(onClick = onFlashClick, color = Panel, shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))) {
+                Text(
+                    when (flashMode) {
+                        ImageCapture.FLASH_MODE_AUTO -> "FLASH A"
+                        ImageCapture.FLASH_MODE_ON -> "FLASH ON"
+                        else -> "FLASH OFF"
+                    },
+                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
+            Surface(onClick = onGeoClick, color = if (geoEnabled) Color(0xFF23433D) else Panel,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, if (geoEnabled) Mint.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.10f))) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("⌖", color = if (geoEnabled) Mint else Color.White, fontSize = 14.sp)
+                    Spacer(Modifier.size(5.dp))
+                    Text(
+                        if (!geoEnabled) "GEO OFF" else if (locationReady) "GEO ON" else "GEO …",
+                        color = if (geoEnabled) Mint else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideControl(symbol: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(onClick = onClick, shape = CircleShape, color = Panel,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Text(symbol, color = Color.White, fontSize = 23.sp)
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(label, color = Muted, fontSize = 8.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun PermissionBackdrop() {
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF222A34), Ink, Color(0xFF30251B)))),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("A", color = Amber, fontSize = 76.sp, fontWeight = FontWeight.Black)
+            Text("SEE THE MOMENT.", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Text("Capture it your way.", color = Muted, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun CameraPreview(onCaptureReady: (ImageCapture) -> Unit, onCameraUnavailable: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { viewContext ->
+            val previewView = PreviewView(viewContext).apply {
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            }
+            val future = ProcessCameraProvider.getInstance(viewContext)
+            future.addListener({
+                try {
+                    val provider = future.get()
+                    cameraProvider = provider
+                    val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+                    val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                    onCaptureReady(capture)
+                } catch (_: Exception) {
+                    onCameraUnavailable()
+                }
+            }, ContextCompat.getMainExecutor(viewContext))
+            previewView
+        }
+    )
+    DisposableEffect(lifecycleOwner) {
+        onDispose { cameraProvider?.unbindAll(); cameraProvider = null }
+    }
+}
+
+private fun hasCameraPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+private fun hasLocationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
