@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Size
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,11 +45,12 @@ fun GalleryScreen(onBack: () -> Unit) {
     var photos by remember { mutableStateOf<List<GalleryPhoto>>(emptyList()) }
     var selected by remember { mutableStateOf<GalleryPhoto?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(reload) {
         loading = true
-        photos = withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.IO) { runCatching {
             val list = mutableListOf<GalleryPhoto>()
             val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val columns = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
@@ -69,9 +72,13 @@ fun GalleryScreen(onBack: () -> Unit) {
                 }
             }
             list
-        }
+        } }
+        photos = result.getOrDefault(emptyList())
+        failed = result.isFailure
         loading = false
     }
+
+    BackHandler { if (selected != null) selected = null else onBack() }
 
     Surface(Modifier.fillMaxSize(), color = GalleryBg) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -87,6 +94,12 @@ fun GalleryScreen(onBack: () -> Unit) {
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = GalleryAccent)
+                }
+                failed -> Box(Modifier.fillMaxSize().padding(30.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Could not load photos", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { reload++ }) { Text("TRY AGAIN", color = GalleryAccent) }
+                    }
                 }
                 photos.isEmpty() -> Box(Modifier.fillMaxSize().padding(30.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -112,22 +125,26 @@ fun GalleryScreen(onBack: () -> Unit) {
 @Composable
 private fun GalleryTile(photo: GalleryPhoto, onClick: () -> Unit) {
     val context = LocalContext.current
+    var loaded by remember(photo.uri) { mutableStateOf(false) }
     var bitmap by remember(photo.uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(photo.uri) {
         bitmap = withContext(Dispatchers.IO) {
             runCatching { context.contentResolver.loadThumbnail(photo.uri, Size(360, 360), null) }.getOrNull()
         }
+        loaded = true
     }
     Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFF171C23)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center) {
         bitmap?.let { Image(it.asImageBitmap(), photo.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: CircularProgressIndicator(color = GalleryAccent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            ?: if (loaded) Text("!", color = GalleryMuted, fontSize = 20.sp)
+            else CircularProgressIndicator(color = GalleryAccent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
     }
 }
 
 @Composable
 private fun PhotoDetails(photo: GalleryPhoto, onBack: () -> Unit) {
     val context = LocalContext.current
+    var loaded by remember(photo.uri) { mutableStateOf(false) }
     var bitmap by remember(photo.uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var gps by remember(photo.uri) { mutableStateOf<ExifDetails?>(null) }
     LaunchedEffect(photo.uri) {
@@ -135,15 +152,14 @@ private fun PhotoDetails(photo: GalleryPhoto, onBack: () -> Unit) {
             val image = runCatching { context.contentResolver.loadThumbnail(photo.uri, Size(1400, 1400), null) }.getOrNull()
             val coordinates = runCatching {
                 context.contentResolver.openInputStream(photo.uri)?.use { stream ->
-                    val exif = ExifInterface(stream)
-                    val pair = FloatArray(2)
-                    if (exif.getLatLong(pair)) ExifDetails(pair[0].toDouble(), pair[1].toDouble()) else null
+                    ExifInterface(stream).latLong?.let { ExifDetails(it[0], it[1]) }
                 }
             }.getOrNull()
             Pair(image, coordinates)
         }
         bitmap = result.first
         gps = result.second
+        loaded = true
     }
     Surface(Modifier.fillMaxSize(), color = GalleryBg) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -155,7 +171,8 @@ private fun PhotoDetails(photo: GalleryPhoto, onBack: () -> Unit) {
             }
             Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), contentAlignment = Alignment.Center) {
                 bitmap?.let { Image(it.asImageBitmap(), photo.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                    ?: CircularProgressIndicator(color = GalleryAccent)
+                    ?: if (loaded) Text("This photo can't be opened", color = GalleryMuted, fontSize = 13.sp)
+                    else CircularProgressIndicator(color = GalleryAccent)
             }
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
                 Text(photo.name, color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -175,6 +192,7 @@ private fun PhotoDetails(photo: GalleryPhoto, onBack: () -> Unit) {
                     Button(onClick = {
                         val map = Uri.parse("geo:" + location.lat + "," + location.lon + "?q=" + location.lat + "," + location.lon)
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, map)) }
+                            .onFailure { Toast.makeText(context, "No maps app found", Toast.LENGTH_SHORT).show() }
                     }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = GalleryAccent, contentColor = GalleryBg)) {
                         Text("VIEW LOCATION ON MAP", fontWeight = FontWeight.Bold)
