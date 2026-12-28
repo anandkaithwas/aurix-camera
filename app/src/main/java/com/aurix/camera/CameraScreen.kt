@@ -3,6 +3,9 @@ package com.aurix.camera
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.ContentValues
+import android.os.Build
+import android.provider.MediaStore
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -17,6 +20,13 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -81,6 +91,10 @@ fun CameraScreen() {
     var geoEnabled by remember { mutableStateOf(false) }
     var currentLocation by remember { mutableStateOf<Location?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var recording by remember { mutableStateOf<Recording?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    var videoMode by remember { mutableStateOf(false) }
     var cameraReady by remember { mutableStateOf(false) }
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isCapturing by remember { mutableStateOf(false) }
@@ -99,6 +113,44 @@ fun CameraScreen() {
         val ageMs = System.currentTimeMillis() - it.time
         ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
     }
+
+    fun beginVideoRecording(withAudio: Boolean) {
+        val capture = videoCapture ?: return
+        if (recording != null) return
+        val name = "AURIX_VIDEO_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/AURIX Camera")
+            }
+        }
+        val output = MediaStoreOutputOptions.Builder(
+            context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        ).setContentValues(values).build()
+        try {
+            var pending = capture.output.prepareRecording(context, output)
+            if (withAudio) pending = pending.withAudioEnabled()
+            recording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                if (event is VideoRecordEvent.Finalize) {
+                    recording = null
+                    isRecording = false
+                    Toast.makeText(context,
+                        if (event.hasError()) "Video recording failed: ${event.error}" else "Video saved to Movies/AURIX Camera",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+            isRecording = true
+        } catch (error: Exception) {
+            recording = null
+            isRecording = false
+            Toast.makeText(context, "Unable to start video: ${error.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> beginVideoRecording(granted) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -179,7 +231,8 @@ fun CameraScreen() {
             key(lensFacing) {
                 CameraPreview(
                     lensFacing = lensFacing,
-                    onCaptureReady = { capture, boundCamera ->
+                    onCaptureReady = { capture, boundCamera, video ->
+                        videoCapture = video
                         imageCapture = capture
                         activeCamera = boundCamera
                         maxZoomRatio = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
@@ -190,7 +243,7 @@ fun CameraScreen() {
                         exposureIndex = boundCamera.cameraInfo.exposureState.exposureCompensationIndex.toFloat()
                         cameraReady = true
                     },
-                    onCameraUnavailable = { cameraReady = false; activeCamera = null }
+                    onCameraUnavailable = { cameraReady = false; activeCamera = null; videoCapture = null }
                 )
             }
         } else PermissionBackdrop()
@@ -336,7 +389,7 @@ fun CameraScreen() {
                                     }
                                 } else performCapture()
                             },
-                            enabled = cameraReady && !isCapturing && countdown == null,
+                            enabled = cameraReady && (videoMode || (!isCapturing && countdown == null)),
                             shape = CircleShape,
                             color = Color.Transparent
                         ) {
@@ -345,7 +398,7 @@ fun CameraScreen() {
                                     .background(Ink, CircleShape).padding(5.dp).background(Amber, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(countdown?.toString() ?: if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
+                                Text(if (videoMode) if (isRecording) "■" else "●" else countdown?.toString() ?: if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
                             }
                         }
                         SideControl("↻", "FLIP", Modifier.weight(1f)) {
@@ -451,7 +504,7 @@ private fun PermissionBackdrop() {
 @Composable
 private fun CameraPreview(
     lensFacing: Int,
-    onCaptureReady: (ImageCapture, Camera) -> Unit,
+    onCaptureReady: (ImageCapture, Camera, VideoCapture<Recorder>) -> Unit,
     onCameraUnavailable: () -> Unit
 ) {
     val context = LocalContext.current
@@ -481,7 +534,7 @@ private fun CameraPreview(
                     val provider = future.get()
                     cameraProvider = provider
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                    val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+                    val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()\n                    val recorder = Recorder.Builder()\n                        .setQualitySelector(QualitySelector.from(Quality.HD))\n                        .build()\n                    val video = VideoCapture.withOutput(recorder)
                     provider.unbindAll()
                     val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
                     boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
