@@ -76,6 +76,10 @@ fun CameraScreen() {
     var cameraReady by remember { mutableStateOf(false) }
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isCapturing by remember { mutableStateOf(false) }
+    val locationForPhoto = currentLocation?.takeIf {
+        val ageMs = System.currentTimeMillis() - it.time
+        ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -141,7 +145,7 @@ fun CameraScreen() {
         ) {
             TopBar(
                 geoEnabled = geoEnabled,
-                locationReady = currentLocation != null,
+                locationReady = locationForPhoto != null,
                 flashMode = flashMode,
                 onGeoClick = {
                     if (geoEnabled) geoEnabled = false
@@ -183,7 +187,8 @@ fun CameraScreen() {
                                 Box(Modifier.size(7.dp).background(if (currentLocation != null) Mint else Amber, CircleShape))
                                 Spacer(Modifier.size(8.dp))
                                 Text(
-                                    if (currentLocation != null) "GPS LOCATION READY" else "WAITING FOR GPS FIX",
+                                    if (locationForPhoto != null) "GPS READY  •  ±${locationForPhoto.accuracy.toInt()} m"
+                                    else "WAITING FOR ACCURATE GPS",
                                     color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp
                                 )
                             }
@@ -212,14 +217,15 @@ fun CameraScreen() {
                                             scope.launch {
                                                 val result = runCatching {
                                                     withContext(Dispatchers.IO) {
-                                                        PhotoSaver.publishJpeg(context, temp, if (geoEnabled) currentLocation else null)
+                                                        PhotoSaver.publishJpeg(context, temp, if (geoEnabled) locationForPhoto else null)
                                                     }
                                                 }
                                                 temp.delete()
                                                 isCapturing = false
                                                 Toast.makeText(
                                                     context,
-                                                    if (result.isSuccess && geoEnabled && currentLocation != null) "Saved with GPS location"
+                                                    if (result.isSuccess && geoEnabled && locationForPhoto != null) "Saved with GPS geotag"
+                                                    else if (result.isSuccess && geoEnabled) "Saved without GPS — waiting for an accurate fix"
                                                     else if (result.isSuccess) "Photo saved to gallery"
                                                     else "Could not save photo: " + result.exceptionOrNull()?.message,
                                                     Toast.LENGTH_LONG
