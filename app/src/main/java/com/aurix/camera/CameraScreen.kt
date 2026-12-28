@@ -352,7 +352,13 @@ fun CameraScreen() {
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
+                        Surface(onClick = { videoMode = !videoMode }, color = Panel, shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
+                            Text(if (videoMode) "VIDEO MODE" else "PHOTO MODE",
+                                color = if (videoMode) Amber else Color.White, fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                        }
+                        Text(if (videoMode) "VIDEO" else "PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
                         Surface(onClick = { showGrid = !showGrid }, color = if (showGrid) Color(0xFF23433D) else Panel,
                             shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
@@ -377,7 +383,11 @@ fun CameraScreen() {
                         SideControl("▣", "GALLERY", Modifier.weight(1f)) { showGallery = true }
                         Surface(
                             onClick = {
-                                if (timerSeconds > 0) {
+                                if (videoMode) {
+                                    if (isRecording) recording?.stop()
+                                    else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginVideoRecording(true)
+                                    else audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else if (timerSeconds > 0) {
                                     if (isCapturing || countdown != null) return@Surface
                                     scope.launch {
                                         for (remaining in timerSeconds downTo 1) {
@@ -394,8 +404,8 @@ fun CameraScreen() {
                             color = Color.Transparent
                         ) {
                             Box(
-                                Modifier.size(82.dp).background(Amber, CircleShape).padding(6.dp)
-                                    .background(Ink, CircleShape).padding(5.dp).background(Amber, CircleShape),
+                                Modifier.size(82.dp).background(if (videoMode && isRecording) Color(0xFFE34B4B) else Amber, CircleShape).padding(6.dp)
+                                    .background(Ink, CircleShape).padding(5.dp).background(if (videoMode) Color(0xFFE34B4B) else Amber, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(if (videoMode) if (isRecording) "■" else "●" else countdown?.toString() ?: if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
@@ -537,8 +547,8 @@ private fun CameraPreview(
                     val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()\n                    val recorder = Recorder.Builder()\n                        .setQualitySelector(QualitySelector.from(Quality.HD))\n                        .build()\n                    val video = VideoCapture.withOutput(recorder)
                     provider.unbindAll()
                     val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-                    boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-                    onCaptureReady(capture, boundCamera!!)
+                    boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture, video)
+                    onCaptureReady(capture, boundCamera!!, video)
                 } catch (_: Exception) {
                     onCameraUnavailable()
                 }
