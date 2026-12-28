@@ -12,6 +12,11 @@ import android.location.LocationManager
 import android.os.Looper
 import android.widget.Toast
 import android.view.MotionEvent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -82,6 +87,37 @@ private val Amber = Color(0xFFFFC36B)
 private val Muted = Color(0xFF9BA3AE)
 private val Mint = Color(0xFF8BD5C5)
 
+private data class ProCameraCapabilities(
+    val manualSensorSupported: Boolean,
+    val isoRange: IntRange?,
+    val exposureTimeRangeNs: LongRange?,
+    val whiteBalanceModes: Set<Int>
+)
+
+private fun readProCameraCapabilities(camera: Camera): ProCameraCapabilities {
+    val info = Camera2CameraInfo.from(camera.cameraInfo)
+    val capabilities = info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+    val iso = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+    val exposure = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+    val awb = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.toSet().orEmpty()
+    val manual = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in capabilities
+    return ProCameraCapabilities(manual && iso != null && exposure != null, iso?.let { it.lower..it.upper }, exposure?.let { it.lower..it.upper }, awb)
+}
+
+private fun applyCamera2ProControls(camera: Camera, iso: Int, exposureTimeNs: Long, whiteBalanceMode: Int, manual: Boolean) {
+    val builder = CaptureRequestOptions.Builder()
+    if (manual) {
+        builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+        builder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+        builder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposureTimeNs)
+    } else {
+        builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+    }
+    builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, whiteBalanceMode)
+    Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(builder.build())
+}
+
+
 @Composable
 fun CameraScreen() {
     val context = LocalContext.current
@@ -112,9 +148,21 @@ fun CameraScreen() {
     var exposureMax by remember { mutableStateOf(0) }
     var exposureIndex by remember { mutableStateOf(0f) }
     var exposureStep by remember { mutableStateOf(1f) }
+    var proCapabilities by remember { mutableStateOf<ProCameraCapabilities?>(null) }
+    var manualExposureEnabled by remember { mutableStateOf(false) }
+    var manualIso by remember { mutableStateOf(100f) }
+    var manualExposureTimeNs by remember { mutableStateOf(16_666_667f) }
+    var whiteBalanceMode by remember { mutableStateOf(CaptureRequest.CONTROL_AWB_MODE_AUTO) }
     val locationForPhoto = currentLocation?.takeIf {
         val ageMs = System.currentTimeMillis() - it.time
         ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
+    }
+
+    fun updateProControls(iso: Int = manualIso.toInt(), exposureNs: Long = manualExposureTimeNs.toLong(), awb: Int = whiteBalanceMode) {
+        val camera = activeCamera ?: return
+        val capabilities = proCapabilities ?: return
+        runCatching { applyCamera2ProControls(camera, iso, exposureNs, awb, manualExposureEnabled && capabilities.manualSensorSupported) }
+            .onFailure { Toast.makeText(context, "Camera rejected this manual setting", Toast.LENGTH_SHORT).show() }
     }
 
     fun beginVideoRecording(withAudio: Boolean) {
@@ -245,6 +293,11 @@ fun CameraScreen() {
                         exposureMax = exposureRange.upper
                         exposureIndex = boundCamera.cameraInfo.exposureState.exposureCompensationIndex.toFloat()
                         exposureStep = boundCamera.cameraInfo.exposureState.exposureCompensationStep.toFloat().coerceAtLeast(0.1f)
+                        proCapabilities = readProCameraCapabilities(boundCamera)
+                        proCapabilities?.isoRange?.let { manualIso = 100f.coerceIn(it.first.toFloat(), it.last.toFloat()) }
+                        proCapabilities?.exposureTimeRangeNs?.let { manualExposureTimeNs = 16_666_667f.coerceIn(it.first.toFloat(), it.last.toFloat()) }
+                        manualExposureEnabled = false
+                        whiteBalanceMode = CaptureRequest.CONTROL_AWB_MODE_AUTO
                         cameraReady = true
                     },
                     onCameraUnavailable = { cameraReady = false; activeCamera = null; videoCapture = null }
@@ -368,14 +421,56 @@ fun CameraScreen() {
                                     Text("CAMERAX", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
                                 }
                                 Spacer(Modifier.height(10.dp))
+                                val capabilities = proCapabilities
+                                val isoRange = capabilities?.isoRange
+                                val exposureRangeNs = capabilities?.exposureTimeRangeNs
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     ProReadout("ZOOM", String.format(java.util.Locale.US, "%.1fx", zoomRatio))
-                                    ProReadout("EXPOSURE", String.format(java.util.Locale.US, "%+.1f EV", exposureIndex * exposureStep))
-                                    ProReadout("FOCUS", "TAP TO SET")
+                                    ProReadout("ISO", if (manualExposureEnabled) manualIso.toInt().toString() else "AUTO")
+                                    ProReadout("SHUTTER", if (manualExposureEnabled) formatShutter(manualExposureTimeNs.toLong()) else "AUTO")
                                 }
-                                Text("Tap anywhere on the viewfinder to focus. ISO, shutter speed and white balance remain automatic in this CameraX build.",
-                                    color = Muted, fontSize = 10.sp, lineHeight = 14.sp,
-                                    modifier = Modifier.padding(top = 9.dp))
+                                if (capabilities?.manualSensorSupported == true && isoRange != null && exposureRangeNs != null) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("MANUAL EXPOSURE", color = if (manualExposureEnabled) Amber else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.weight(1f))
+                                        Surface(onClick = { manualExposureEnabled = !manualExposureEnabled; updateProControls() },
+                                            color = if (manualExposureEnabled) Amber else Color(0xFF303640), shape = RoundedCornerShape(50)) {
+                                            Text(if (manualExposureEnabled) "ON" else "OFF", color = if (manualExposureEnabled) Ink else Color.White,
+                                                fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
+                                        }
+                                    }
+                                    Text("ISO  " + manualIso.toInt(), color = Color.White, fontSize = 10.sp)
+                                    Slider(value = manualIso, onValueChange = { manualIso = it },
+                                        onValueChangeFinished = { if (manualExposureEnabled) updateProControls() },
+                                        valueRange = isoRange.first.toFloat()..isoRange.last.toFloat())
+                                    Text("SHUTTER  " + formatShutter(manualExposureTimeNs.toLong()), color = Color.White, fontSize = 10.sp)
+                                    Slider(value = manualExposureTimeNs, onValueChange = { manualExposureTimeNs = it },
+                                        onValueChangeFinished = { if (manualExposureEnabled) updateProControls() },
+                                        valueRange = exposureRangeNs.first.toFloat()..exposureRangeNs.last.toFloat())
+                                } else {
+                                    Text("Manual ISO and shutter are unavailable: this camera does not report MANUAL_SENSOR capability.",
+                                        color = Muted, fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                                }
+                                val wbChoices = listOf(
+                                    CaptureRequest.CONTROL_AWB_MODE_AUTO to "AUTO",
+                                    CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT to "DAY",
+                                    CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT to "CLOUDY",
+                                    CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT to "FLUOR.",
+                                    CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT to "TUNGSTEN"
+                                ).filter { capabilities?.whiteBalanceModes?.contains(it.first) == true }
+                                Text("WHITE BALANCE", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 7.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    wbChoices.forEach { (mode, label) ->
+                                        val selected = whiteBalanceMode == mode
+                                        Surface(onClick = { whiteBalanceMode = mode; updateProControls(awb = mode) },
+                                            modifier = Modifier.weight(1f), color = if (selected) Amber else Color(0xFF252B34), shape = RoundedCornerShape(9.dp)) {
+                                            Text(label, color = if (selected) Ink else Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
+                                        }
+                                    }
+                                }
+                                Text("Tap the viewfinder to focus. Sensor controls are shown only when supported by this camera.",
+                                    color = Muted, fontSize = 9.sp, lineHeight = 13.sp, modifier = Modifier.padding(top = 8.dp))
                             }
                         }
                     }
@@ -473,6 +568,13 @@ fun CameraScreen() {
             }
         }
     }
+}
+
+private fun formatShutter(exposureTimeNs: Long): String {
+    if (exposureTimeNs <= 0L) return "—"
+    val seconds = exposureTimeNs / 1_000_000_000.0
+    return if (seconds >= 1.0) String.format(java.util.Locale.US, "%.1fs", seconds)
+    else "1/" + (1.0 / seconds).toInt().coerceAtLeast(1)
 }
 
 @Composable
