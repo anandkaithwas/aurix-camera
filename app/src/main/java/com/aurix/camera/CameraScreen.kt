@@ -85,10 +85,10 @@ fun CameraScreen() {
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isCapturing by remember { mutableStateOf(false) }
     var showGallery by remember { mutableStateOf(false) }
-    var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
+    var lensFacing by remember { mutableStateOf(CameraSelector.LENS_FACING_BACK) }
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
-    var zoomRatio by remember { mutableFloatStateOf(1f) }
-    var maxZoomRatio by remember { mutableFloatStateOf(1f) }
+    var zoomRatio by remember { mutableStateOf(1f) }
+    var maxZoomRatio by remember { mutableStateOf(1f) }
     var showGrid by remember { mutableStateOf(false) }
     val locationForPhoto = currentLocation?.takeIf {
         val ageMs = System.currentTimeMillis() - it.time
