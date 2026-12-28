@@ -8,10 +8,12 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
 import android.widget.Toast
+import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -62,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 private val Ink = Color(0xFF080A0E)
 private val Panel = Color(0xE612161D)
@@ -423,6 +426,17 @@ private fun CameraPreview(
                 scaleType = PreviewView.ScaleType.FILL_CENTER
                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             }
+            var boundCamera: Camera? = null
+            previewView.setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                    val action = FocusMeteringAction.Builder(point)
+                        .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                        .build()
+                    boundCamera?.cameraControl?.startFocusAndMetering(action)
+                    true
+                } else true
+            }
             val future = ProcessCameraProvider.getInstance(viewContext)
             future.addListener({
                 try {
@@ -432,8 +446,8 @@ private fun CameraPreview(
                     val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
                     provider.unbindAll()
                     val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-                    val boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-                    onCaptureReady(capture, boundCamera)
+                    boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                    onCaptureReady(capture, boundCamera!!)
                 } catch (_: Exception) {
                     onCameraUnavailable()
                 }
