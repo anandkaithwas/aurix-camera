@@ -115,7 +115,7 @@ private fun GalleryTile(photo: GalleryPhoto, onClick: () -> Unit) {
     var bitmap by remember(photo.uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(photo.uri) {
         bitmap = withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.loadThumbnail(photo.uri, Size(360, 360), Bundle()) }.getOrNull()
+            runCatching { context.contentResolver.loadThumbnail(photo.uri, Size(360, 360), null) }.getOrNull()
         }
     }
     Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color(0xFF171C23)).clickable(onClick = onClick),
@@ -132,7 +132,7 @@ private fun PhotoDetails(photo: GalleryPhoto, onBack: () -> Unit) {
     var gps by remember(photo.uri) { mutableStateOf<ExifDetails?>(null) }
     LaunchedEffect(photo.uri) {
         val result = withContext(Dispatchers.IO) {
-            val image = runCatching { context.contentResolver.loadThumbnail(photo.uri, Size(1400, 1400), Bundle()) }.getOrNull()
+            val image = runCatching { context.contentResolver.loadThumbnail(photo.uri, Size(1400, 1400), null) }.getOrNull()
             val coordinates = runCatching {
                 context.contentResolver.openInputStream(photo.uri)?.use { stream ->
                     val exif = ExifInterface(stream)

@@ -10,6 +10,7 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -17,6 +18,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,18 +34,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +82,11 @@ fun CameraScreen() {
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isCapturing by remember { mutableStateOf(false) }
     var showGallery by remember { mutableStateOf(false) }
+    var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
+    var activeCamera by remember { mutableStateOf<Camera?>(null) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var maxZoomRatio by remember { mutableFloatStateOf(1f) }
+    var showGrid by remember { mutableStateOf(false) }
     val locationForPhoto = currentLocation?.takeIf {
         val ageMs = System.currentTimeMillis() - it.time
         ageMs in 0..120_000L && it.hasAccuracy() && it.accuracy <= 100f
@@ -122,11 +132,31 @@ fun CameraScreen() {
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (cameraGranted) {
-            CameraPreview(
-                onCaptureReady = { imageCapture = it; cameraReady = true },
-                onCameraUnavailable = { cameraReady = false }
-            )
+            key(lensFacing) {
+                CameraPreview(
+                    lensFacing = lensFacing,
+                    onCaptureReady = { capture, boundCamera ->
+                        imageCapture = capture
+                        activeCamera = boundCamera
+                        maxZoomRatio = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
+                        zoomRatio = 1f
+                        cameraReady = true
+                    },
+                    onCameraUnavailable = { cameraReady = false; activeCamera = null }
+                )
+            }
         } else PermissionBackdrop()
+
+        if (showGrid && cameraGranted) {
+            Canvas(Modifier.fillMaxSize()) {
+                for (i in 1..2) {
+                    val x = size.width * i / 3f
+                    val y = size.height * i / 3f
+                    drawLine(Color.White.copy(alpha = 0.42f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    drawLine(Color.White.copy(alpha = 0.42f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                }
+            }
+        }
 
         Box(
             Modifier.fillMaxSize().background(
@@ -197,8 +227,28 @@ fun CameraScreen() {
                             }
                         }
                     }
-                    Text("PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                    Spacer(Modifier.height(18.dp))
+                    if (cameraReady && maxZoomRatio > 1.01f) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("ZOOM", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Slider(value = zoomRatio, onValueChange = { value ->
+                                zoomRatio = value
+                                activeCamera?.cameraControl?.setZoomRatio(value)
+                            }, valueRange = 1f..maxZoomRatio, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                            Text(String.format(java.util.Locale.US, "%.1fx", zoomRatio), color = Color.White, fontSize = 11.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("PHOTO", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                        Surface(onClick = { showGrid = !showGrid }, color = if (showGrid) Color(0xFF23433D) else Panel,
+                            shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))) {
+                            Text(if (showGrid) "GRID ON" else "GRID OFF", color = if (showGrid) Mint else Color.White,
+                                fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -257,12 +307,12 @@ fun CameraScreen() {
                                 Text(if (isCapturing) "…" else "●", color = Ink, fontSize = 20.sp)
                             }
                         }
-                        SideControl("⌖", "LOCATION", Modifier.weight(1f)) {
-                            if (geoEnabled) geoEnabled = false
-                            else if (locationGranted) geoEnabled = true
-                            else locationPermissionLauncher.launch(
-                                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-                            )
+                        SideControl("↻", "FLIP", Modifier.weight(1f)) {
+                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
+                                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                            cameraReady = false
+                            imageCapture = null
+                            zoomRatio = 1f
                         }
                     }
                     Spacer(Modifier.height(22.dp))
@@ -358,7 +408,11 @@ private fun PermissionBackdrop() {
 }
 
 @Composable
-private fun CameraPreview(onCaptureReady: (ImageCapture) -> Unit, onCameraUnavailable: () -> Unit) {
+private fun CameraPreview(
+    lensFacing: Int,
+    onCaptureReady: (ImageCapture, Camera) -> Unit,
+    onCameraUnavailable: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
@@ -377,8 +431,9 @@ private fun CameraPreview(onCaptureReady: (ImageCapture) -> Unit, onCameraUnavai
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                     val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
                     provider.unbindAll()
-                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-                    onCaptureReady(capture)
+                    val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+                    val boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                    onCaptureReady(capture, boundCamera)
                 } catch (_: Exception) {
                     onCameraUnavailable()
                 }
