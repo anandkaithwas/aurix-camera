@@ -545,7 +545,10 @@ private fun CameraPreview(
                     cameraProvider = provider
                     val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                     val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
-                    val recorder = Recorder.Builder()\n                        .setQualitySelector(QualitySelector.from(Quality.HD))\n                        .build()\n                    val video = VideoCapture.withOutput(recorder)
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(QualitySelector.from(Quality.HD))
+                        .build()
+                    val video = VideoCapture.withOutput(recorder)
                     provider.unbindAll()
                     val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
                     boundCamera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture, video)
