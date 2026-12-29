@@ -13,20 +13,19 @@ AURIX Camera is an open-source Android camera built around a premium, distractio
 
 ## Current development status
 
-### Foundation (0.1.0-alpha)
-- Native Android application using Kotlin and Jetpack Compose.
-- CameraX live viewfinder and JPEG capture.
-- Local photo saving to Pictures/AURIX Camera.
-- Optional GPS geotagging embedded in JPEG EXIF metadata.
-- Flash mode selector (Auto / On / Off).
+### Working (0.3.0-alpha)
+- CameraX viewfinder framed to match the saved picture, with photo, video and pro modes.
+- 30 scenes by time of day, place, season and subject. Each sets exposure, white balance, flash, zoom and frame rate, and offers a shooting tip. Suggestions follow the clock and the Indian calendar, offline.
+- 16 looks, graded on the phone. The original photo is always kept as well.
+- Pro controls: ISO, shutter, exposure, zoom and white balance, where the phone supports them.
+- Optional GPS geotagging, a local gallery, and light and dark themes.
 - No Internet permission or network SDK.
 
 ### Planned
-- Camera capability scanner and Camera2 manual controls.
-- One-tap photography presets with hardware-aware fallbacks.
-- Lens switching, exposure controls, focus controls and RAW capture where supported.
-- Local gallery and non-destructive photo editing.
-- On-device scene recognition.
+- RAW capture and manual focus where supported.
+- Applying looks to existing photos.
+
+Lettering: Barlow Semi Condensed, SIL Open Font License (FONT_LICENSE_OFL.txt).
 
 ## Build
 Requirements: Android Studio with JDK 17, Android SDK 35, and Gradle 8.10.2 or compatible.

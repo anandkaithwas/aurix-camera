@@ -83,6 +83,64 @@ internal enum class Look(
         shadowTint = Rgb(-0.04f, 0.01f, 0.012f), highlightTint = Rgb(0.07f, 0.0f, -0.1f),
         skyTop = Rgb(0.03f, 0.17f, 0.16f), skyHorizon = Rgb(0.30f, 0.34f, 0.24f), sky = 0.95f,
         glow = 0.2f, vignette = 0.45f
+    ),
+    BLUE_HOUR(
+        "BLUE HOUR", "The 20 minutes after sunset, with a few lamps in frame",
+        exposure = 0.05f, contrast = 0.25f, saturation = 1.1f, balance = Rgb(0.88f, 0.96f, 1.16f),
+        warms = Band(sat = 1.35f, lum = 1.05f), shadowTint = Rgb(-0.02f, 0.0f, 0.04f),
+        highlightTint = Rgb(0.03f, 0.0f, 0.0f),
+        skyTop = Rgb(0.16f, 0.24f, 0.52f), skyHorizon = Rgb(0.72f, 0.58f, 0.74f), sky = 0.7f, glow = 0.12f, vignette = 0.15f
+    ),
+    NIGHT(
+        "NIGHT", "City lights and markets after dark",
+        exposure = 0.12f, contrast = 0.5f, saturation = 1.15f, balance = Rgb(0.98f, 1.0f, 1.04f),
+        blues = Band(hue = -5f, sat = 1.1f), warms = Band(sat = 1.25f, lum = 1.04f),
+        shadowTint = Rgb(-0.03f, 0.0f, 0.02f), glow = 0.2f, vignette = 0.2f
+    ),
+    BEACH(
+        "BEACH", "Sea, sand and open sky in strong sun",
+        exposure = 0.15f, contrast = 0.2f, saturation = 1.12f, balance = Rgb(1.03f, 1.0f, 0.98f),
+        blues = Band(hue = -18f, sat = 1.2f, lum = 1.05f), warms = Band(sat = 0.95f, lum = 1.05f),
+        skyTop = Rgb(0.30f, 0.66f, 0.90f), skyHorizon = Rgb(0.88f, 0.96f, 0.97f), sky = 0.55f
+    ),
+    MONSOON(
+        "MONSOON", "Rain clouds, wet roads and washed leaves",
+        exposure = -0.08f, contrast = 0.4f, saturation = 1.02f, balance = Rgb(0.95f, 1.0f, 1.05f),
+        greens = Band(hue = 12f, sat = 1.5f, lum = 0.94f), shadowTint = Rgb(-0.02f, 0.004f, 0.015f),
+        skyTop = Rgb(0.32f, 0.39f, 0.46f), skyHorizon = Rgb(0.72f, 0.77f, 0.79f), sky = 0.6f, vignette = 0.18f
+    ),
+    AUTUMN(
+        "AUTUMN", "Dry leaves, harvest fields and low light",
+        exposure = 0.0f, contrast = 0.32f, saturation = 1.1f, balance = Rgb(1.07f, 1.0f, 0.88f),
+        greens = Band(hue = -42f, sat = 1.3f, lum = 1.0f), warms = Band(sat = 1.3f),
+        shadowTint = Rgb(0.01f, 0.0f, -0.005f), highlightTint = Rgb(0.03f, 0.01f, -0.04f), vignette = 0.15f
+    ),
+    WINTER(
+        "WINTER", "Fog, snow and bare trees",
+        exposure = 0.18f, contrast = 0.1f, saturation = 0.78f, balance = Rgb(0.95f, 1.0f, 1.07f),
+        warms = Band(sat = 1.15f), shadowTint = Rgb(0.0f, 0.01f, 0.03f),
+        skyTop = Rgb(0.80f, 0.86f, 0.92f), skyHorizon = Rgb(0.93f, 0.95f, 0.97f), sky = 0.6f, mist = 0.3f, glow = 0.15f
+    ),
+    PORTRAIT(
+        "PORTRAIT", "Faces in open shade or window light",
+        exposure = 0.1f, contrast = 0.14f, saturation = 1.0f, balance = Rgb(1.03f, 1.0f, 0.96f),
+        greens = Band(sat = 0.78f, lum = 0.94f), blues = Band(sat = 0.85f), warms = Band(sat = 1.04f, lum = 1.04f),
+        glow = 0.1f, vignette = 0.14f
+    ),
+    VIVID(
+        "VIVID", "Flowers, food, festivals and markets",
+        exposure = 0.06f, contrast = 0.3f, saturation = 1.35f, balance = Rgb(1.02f, 1.0f, 0.98f),
+        greens = Band(sat = 1.1f, lum = 0.96f)
+    ),
+    FILM(
+        "FILM", "Streets, travel and everyday moments",
+        exposure = 0.04f, contrast = 0.12f, saturation = 0.88f, balance = Rgb(1.03f, 1.0f, 0.95f),
+        greens = Band(hue = -8f, sat = 0.85f), blues = Band(hue = -14f, sat = 0.9f),
+        shadowTint = Rgb(0.035f, 0.04f, 0.055f), highlightTint = Rgb(0.0f, -0.01f, -0.05f), vignette = 0.12f
+    ),
+    MONO(
+        "MONO", "Strong shapes, shadows and expressions",
+        contrast = 0.5f, saturation = 0f, vignette = 0.15f
     )
 }
 

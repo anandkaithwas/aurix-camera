@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="aurix_ink">#FF080A0E</color>
-    <color name="aurix_amber">#FFFFC36B</color>
+    <color name="aurix_ink">#FF10131C</color>
     <style name="Theme.AurixCamera" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/aurix_ink</item>
     </style>
