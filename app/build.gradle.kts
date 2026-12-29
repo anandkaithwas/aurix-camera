@@ -10,8 +10,9 @@ android {
         applicationId = "com.aurix.camera"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1-alpha"
+        versionCode = 3
+        versionName = "0.2.0-alpha"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -41,4 +42,6 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraX")
     implementation("androidx.exifinterface:exifinterface:1.4.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

@@ -8,7 +8,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.view.OrientationEventListener
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.video.FallbackStrategy
@@ -175,6 +178,12 @@ fun CameraScreen() {
     var manualIso by remember { mutableStateOf(100) }
     var manualExposureTimeNs by remember { mutableStateOf(16_666_667L) }
     var whiteBalanceMode by remember { mutableStateOf(CaptureRequest.CONTROL_AWB_MODE_AUTO) }
+    val lookStore = remember { context.getSharedPreferences("looks", Context.MODE_PRIVATE) }
+    var look by remember {
+        mutableStateOf(Look.entries.find { it.name == lookStore.getString("look", null) } ?: Look.NONE)
+    }
+    var lookStrength by remember { mutableStateOf(lookStore.getFloat("strength", 0.85f)) }
+    val activeLook = if (videoMode) Look.NONE else look
     val locationForPhoto = currentLocation?.takeIf(::isUsableFix)
     val lifecycleOwner = LocalLifecycleOwner.current
     var cameraFailed by remember { mutableStateOf(false) }
@@ -331,6 +340,8 @@ fun CameraScreen() {
         val capture = imageCapture ?: return
         if (isCapturing) return
         val captureLocation = if (geoEnabled) currentLocation?.takeIf(::isUsableFix) else null
+        val captureLook = activeLook
+        val captureStrength = lookStrength
         isCapturing = true
         val temp = File(context.cacheDir, "capture_" + System.currentTimeMillis() + ".jpg")
         val options = ImageCapture.OutputFileOptions.Builder(temp).build()
@@ -341,10 +352,23 @@ fun CameraScreen() {
                         val result = runCatching {
                             withContext(Dispatchers.IO) { PhotoSaver.publishJpeg(context, temp, captureLocation) }
                         }
+                        // The untouched photo is already safe, so a failure here never loses the shot.
+                        val graded = if (result.isSuccess && captureLook != Look.NONE) runCatching {
+                            withContext(Dispatchers.Default) {
+                                val output = File(context.cacheDir, "look_" + temp.name)
+                                try {
+                                    LookProcessor.process(temp, output, captureLook, captureStrength)
+                                    PhotoSaver.publishJpeg(context, output, null, "_" + captureLook.name)
+                                } finally { output.delete() }
+                            }
+                        } else null
                         temp.delete()
                         isCapturing = false
                         Toast.makeText(context,
-                            if (result.isSuccess && geoEnabled && captureLocation != null) "Saved with GPS geotag"
+                            if (graded?.isFailure == true) "Original saved, but the ${captureLook.label} look failed"
+                            else if (graded != null && geoEnabled && captureLocation == null) "Original + ${captureLook.label} saved without GPS"
+                            else if (graded != null) "Original + ${captureLook.label} saved"
+                            else if (result.isSuccess && geoEnabled && captureLocation != null) "Saved with GPS geotag"
                             else if (result.isSuccess && geoEnabled) "Saved without GPS — waiting for an accurate fix"
                             else if (result.isSuccess) "Photo saved to gallery"
                             else "Could not save photo: " + result.exceptionOrNull()?.message,
@@ -365,6 +389,9 @@ fun CameraScreen() {
             key(lensFacing, bindAttempt) {
                 CameraPreview(
                     lensFacing = lensFacing,
+                    colorMatrix = remember(activeLook, lookStrength) {
+                        if (activeLook == Look.NONE) null else previewMatrix(activeLook, lookStrength)
+                    },
                     onCaptureReady = { capture, boundCamera, video ->
                         videoCapture = video
                         imageCapture = capture
@@ -388,6 +415,18 @@ fun CameraScreen() {
                 )
             }
         } else PermissionBackdrop()
+
+        if (cameraReady && activeLook.sky > 0f) {
+            // Rough stand-in for the sky recolouring, which is only done properly on the saved photo.
+            val top = activeLook.skyTop
+            val horizon = activeLook.skyHorizon
+            val alpha = activeLook.sky * lookStrength * 0.5f
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to Color(top.r, top.g, top.b, alpha),
+                0.4f to Color(horizon.r, horizon.g, horizon.b, alpha * 0.6f),
+                0.6f to Color(horizon.r, horizon.g, horizon.b, 0f)
+            )))
+        }
 
         if (showGrid && cameraGranted) {
             Canvas(Modifier.fillMaxSize()) {
@@ -514,6 +553,16 @@ fun CameraScreen() {
                             onExposureChangeFinished = { if (manualExposureEnabled) updateProControls() },
                             onWhiteBalanceChange = { whiteBalanceMode = it; updateProControls() },
                             modifier = Modifier.weight(1f, fill = false).heightIn(max = 300.dp)
+                        )
+                    }
+                    if (!videoMode) {
+                        LookPicker(
+                            look = look,
+                            strength = lookStrength,
+                            showDetails = !proMode,
+                            onLookChange = { look = it; lookStore.edit().putString("look", it.name).apply() },
+                            onStrengthChange = { lookStrength = it },
+                            onStrengthChangeFinished = { lookStore.edit().putFloat("strength", lookStrength).apply() }
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -798,6 +847,7 @@ private fun PermissionBackdrop() {
 @Composable
 private fun CameraPreview(
     lensFacing: Int,
+    colorMatrix: FloatArray?,
     onCaptureReady: (ImageCapture, Camera, VideoCapture<Recorder>) -> Unit,
     onCameraUnavailable: () -> Unit
 ) {
@@ -844,6 +894,12 @@ private fun CameraPreview(
                 }
             }, ContextCompat.getMainExecutor(viewContext))
             previewView
+        },
+        update = { view ->
+            if (colorMatrix == null) view.setLayerType(View.LAYER_TYPE_NONE, null)
+            else view.setLayerType(View.LAYER_TYPE_HARDWARE, Paint().apply {
+                colorFilter = ColorMatrixColorFilter(colorMatrix)
+            })
         }
     )
     DisposableEffect(lifecycleOwner) {

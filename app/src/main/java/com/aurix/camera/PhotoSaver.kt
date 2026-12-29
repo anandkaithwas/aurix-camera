@@ -16,7 +16,7 @@ import java.util.Locale
 
 object PhotoSaver {
     @Throws(IOException::class)
-    fun publishJpeg(context: Context, source: File, location: Location?): Uri {
+    fun publishJpeg(context: Context, source: File, location: Location?, nameSuffix: String = ""): Uri {
         if (location != null) {
             val exif = ExifInterface(source)
             exif.setLatLong(location.latitude, location.longitude)
@@ -28,7 +28,7 @@ object PhotoSaver {
             exif.saveAttributes()
         }
         val timestamp = System.currentTimeMillis()
-        val name = "AURIX_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestamp)) + ".jpg"
+        val name = "AURIX_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestamp)) + nameSuffix + ".jpg"
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
